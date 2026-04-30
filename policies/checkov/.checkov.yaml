@@ -37,8 +37,6 @@ check:
   - CKV_AWS_17    # Ensure DB is not publicly accessible
   - CKV_AWS_16    # Ensure DB is encrypted
   - CKV_AWS_129   # Ensure DB has backup retention >= 7 days
-  - CKV_AWS_157   # Ensure RDS is Multi-AZ
-  - CKV_AWS_293   # Ensure RDS uses customer-managed CMK
 
   # Security Groups
   - CKV_AWS_24    # Ensure no security groups allow ingress 0.0.0.0/0 to port 22
@@ -48,6 +46,14 @@ skip-check:
   # CKV2_AWS_5: SGs are module outputs consumed by EC2/ALB resources not yet
   # provisioned in this phase. DB SG is already attached to RDS. Skipped by design.
   - CKV2_AWS_5
+
+  # CKV_AWS_157: Multi-AZ is intentionally false in dev to reduce cost.
+  # Enforced for production by EVERLEY-004 (OPA) which is environment-aware.
+  - CKV_AWS_157
+
+  # CKV_AWS_293: Deletion protection is intentionally false in dev.
+  # Enforced for production by CKV_EVERLEY_3 (custom policy) which is environment-aware.
+  - CKV_AWS_293
 
   # KMS
   - CKV2_AWS_7    # Ensure KMS key rotation is enabled
