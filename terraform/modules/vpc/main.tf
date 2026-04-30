@@ -270,6 +270,7 @@ resource "aws_network_acl" "web" {
   vpc_id     = aws_vpc.main.id
   subnet_ids = aws_subnet.web[*].id
 
+  # Inbound: HTTP/HTTPS from internet
   ingress {
     rule_no    = 100
     protocol   = "tcp"
@@ -286,6 +287,7 @@ resource "aws_network_acl" "web" {
     from_port  = 443
     to_port    = 443
   }
+  # Return traffic (TCP ephemeral ports) from internet responses
   ingress {
     rule_no    = 120
     protocol   = "tcp"
@@ -294,14 +296,36 @@ resource "aws_network_acl" "web" {
     from_port  = 1024
     to_port    = 65535
   }
+  # Return traffic (UDP ephemeral ports) - e.g. DNS responses from external resolvers
+  ingress {
+    rule_no    = 130
+    protocol   = "udp"
+    action     = "allow"
+    cidr_block = "0.0.0.0/0"
+    from_port  = 1024
+    to_port    = 65535
+  }
+  # ICMP return traffic (ping replies from internet)
+  ingress {
+    rule_no    = 140
+    protocol   = "icmp"
+    action     = "allow"
+    cidr_block = "0.0.0.0/0"
+    from_port  = -1
+    to_port    = -1
+    icmp_type  = -1
+    icmp_code  = -1
+  }
 
+  # Outbound: allow all protocols (TCP, UDP, ICMP) to internet
+  # TCP covers HTTP/HTTPS; UDP covers DNS (port 53); ICMP covers ping
   egress {
     rule_no    = 100
-    protocol   = "tcp"
+    protocol   = "-1"
     action     = "allow"
     cidr_block = "0.0.0.0/0"
     from_port  = 0
-    to_port    = 65535
+    to_port    = 0
   }
 
   tags = {
