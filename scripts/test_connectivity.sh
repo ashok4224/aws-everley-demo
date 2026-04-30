@@ -28,9 +28,9 @@ PASS_COUNT=0
 FAIL_COUNT=0
 WARN_COUNT=0
 
-log_pass() { echo -e "${GREEN}  [PASS]${NC} $1"; ((PASS_COUNT++)); }
-log_fail() { echo -e "${RED}  [FAIL]${NC} $1"; ((FAIL_COUNT++)); }
-log_warn() { echo -e "${YELLOW}  [WARN]${NC} $1"; ((WARN_COUNT++)); }
+log_pass() { echo -e "${GREEN}  [PASS]${NC} $1"; PASS_COUNT=$((PASS_COUNT + 1)); }
+log_fail() { echo -e "${RED}  [FAIL]${NC} $1"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+log_warn() { echo -e "${YELLOW}  [WARN]${NC} $1"; WARN_COUNT=$((WARN_COUNT + 1)); }
 log_info() { echo -e "${BLUE}  [INFO]${NC} $1"; }
 log_section() {
   echo ""
