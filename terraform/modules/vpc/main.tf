@@ -19,6 +19,21 @@ resource "aws_vpc" "main" {
 }
 
 # ---------------------------------------------------------------------------
+# Default Security Group — lock down to satisfy CKV2_AWS_12
+# The default SG is created automatically by AWS; we override it here
+# to remove all ingress/egress rules (Everley policy: no implicit traffic)
+# ---------------------------------------------------------------------------
+resource "aws_default_security_group" "default" {
+  vpc_id = aws_vpc.main.id
+
+  # No ingress or egress rules — all traffic denied by default
+  tags = {
+    Name = "${var.project_name}-${var.environment}-default-sg-locked"
+    Tier = "security"
+  }
+}
+
+# ---------------------------------------------------------------------------
 # Internet Gateway (IGW)
 # ---------------------------------------------------------------------------
 resource "aws_internet_gateway" "main" {

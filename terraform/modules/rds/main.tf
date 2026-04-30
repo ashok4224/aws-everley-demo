@@ -161,6 +161,9 @@ resource "aws_db_instance" "main" {
 
   auto_minor_version_upgrade = true
 
+  # CKV_AWS_129: Enable CloudWatch log exports for audit and error visibility
+  enabled_cloudwatch_logs_exports = ["audit", "error", "slowquery"]
+
   tags = {
     Name = "${var.project_name}-${var.environment}-rds"
     Tier = "db"
