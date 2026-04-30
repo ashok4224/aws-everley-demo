@@ -1,0 +1,59 @@
+# .checkov.yaml - Checkov configuration for Everley Insurance
+# Runs built-in checks + custom policies in ./custom_policies/
+# Ref: https://www.checkov.io/
+
+compact: true
+download-external-modules: false
+evaluate-variables: true
+
+# Scan the Terraform directory
+directory:
+  - ../terraform
+
+# Custom policy directory (Python-based checks)
+external-checks-dir:
+  - ./custom_policies
+
+# Output format
+output:
+  - cli
+  - sarif
+output-file-path: reports/
+
+# Fail build on HIGH and CRITICAL severity only
+soft-fail-on:
+  - LOW
+  - MEDIUM
+
+# ---------------------------------------------------------------------------
+# Built-in checks to enforce (Everley-relevant subset)
+# ---------------------------------------------------------------------------
+check:
+  # VPC
+  - CKV2_AWS_12   # Ensure the default security group restricts all traffic
+  - CKV2_AWS_11   # Ensure VPC flow logging is enabled in all VPCs
+
+  # RDS
+  - CKV_AWS_17    # Ensure DB is not publicly accessible
+  - CKV_AWS_16    # Ensure DB is encrypted
+  - CKV_AWS_129   # Ensure DB has backup retention >= 7 days
+  - CKV_AWS_157   # Ensure RDS is Multi-AZ
+  - CKV_AWS_293   # Ensure RDS uses customer-managed CMK
+
+  # Security Groups
+  - CKV_AWS_24    # Ensure no security groups allow ingress 0.0.0.0/0 to port 22
+  - CKV_AWS_25    # Ensure no security groups allow ingress 0.0.0.0/0 to port 3389
+  - CKV2_AWS_5    # Ensure Security Groups are attached to resources
+
+  # KMS
+  - CKV2_AWS_7    # Ensure KMS key rotation is enabled
+
+  # IAM
+  - CKV_AWS_40    # Ensure IAM policies are not attached directly to users
+  - CKV_AWS_274   # Disallow IAM roles, users, and groups from using inline policies
+
+  # CloudWatch
+  - CKV_AWS_65    # Ensure CloudWatch Log Groups have KMS encryption
+
+  # General
+  - CKV2_AWS_38   # Ensure S3 Bucket has enabled S3 Object Lock (if S3 used)

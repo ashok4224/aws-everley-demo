@@ -1,0 +1,364 @@
+##############################################################################
+# infrastructure-pipeline.yml - GitHub Actions CI/CD Pipeline
+# Everley Insurance - AWS 3-Tier Architecture
+#
+# Stages:
+#   1. security-scan    → Checkov IaC scanning + custom Everley policies
+#   2. opa-policy       → OPA policy evaluation against Terraform plan JSON
+#   3. tf-validate      → terraform fmt, validate
+#   4. tf-plan          → terraform plan (PR only)
+#   5. tf-apply         → terraform apply (main branch, manual approval)
+#   6. connectivity     → post-deploy connectivity verification
+##############################################################################
+
+name: "Everley Insurance - AWS 3-Tier Infrastructure Pipeline"
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - "terraform/**"
+      - "policies/**"
+      - ".github/workflows/infrastructure-pipeline.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "terraform/**"
+      - "policies/**"
+
+env:
+  TF_VERSION:     "1.7.5"
+  OPA_VERSION:    "0.63.0"
+  WORKING_DIR:    "./terraform/environments/dev"
+  TF_LOG:         "WARN"
+
+permissions:
+  id-token: write       # OIDC for AWS Auth
+  contents: read
+  pull-requests: write  # Comment plan on PR
+  security-events: write # Upload SARIF to GitHub Security
+
+##############################################################################
+# JOB 1: Checkov Security Scan
+##############################################################################
+jobs:
+  security-scan:
+    name: "Checkov Security & Policy Scan"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Create reports directory
+        run: mkdir -p reports
+
+      - name: Run Checkov (built-in + Everley custom policies)
+        id: checkov
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory:          terraform/
+          config_file:        policies/checkov/.checkov.yaml
+          external_checks_dir: policies/checkov/custom_policies/
+          output_format:      sarif
+          output_file_path:   reports/checkov-results.sarif
+          soft_fail:          false
+        continue-on-error: true
+
+      - name: Upload Checkov SARIF to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: reports/checkov-results.sarif
+          category:   checkov
+
+      - name: Fail if Checkov found violations
+        if: steps.checkov.outcome == 'failure'
+        run: |
+          echo "::error::Checkov found policy violations. Review the Security tab for details."
+          exit 1
+
+  ##############################################################################
+  # JOB 2: Terraform Format & Validate
+  ##############################################################################
+  tf-validate:
+    name: "Terraform Validate"
+    runs-on: ubuntu-latest
+    needs: security-scan
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform ${{ env.TF_VERSION }}
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Terraform Format Check
+        id: fmt
+        run: terraform fmt -check -recursive -diff
+        working-directory: ${{ env.WORKING_DIR }}
+
+      - name: Terraform Init (no backend)
+        id: init
+        run: terraform init -backend=false
+        working-directory: ${{ env.WORKING_DIR }}
+
+      - name: Terraform Validate
+        id: validate
+        run: terraform validate -no-color
+        working-directory: ${{ env.WORKING_DIR }}
+
+      - name: Comment validation result on PR
+        uses: actions/github-script@v7
+        if: github.event_name == 'pull_request' && always()
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const output = `#### Everley Infrastructure Validation
+            | Check | Status |
+            |-------|--------|
+            | Terraform Format | \`${{ steps.fmt.outcome }}\` |
+            | Terraform Init   | \`${{ steps.init.outcome }}\` |
+            | Terraform Validate | \`${{ steps.validate.outcome }}\` |
+            `;
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: output
+            });
+
+  ##############################################################################
+  # JOB 3: Terraform Plan + OPA Policy Evaluation
+  ##############################################################################
+  tf-plan:
+    name: "Terraform Plan + OPA Evaluation"
+    runs-on: ubuntu-latest
+    needs: tf-validate
+    environment: plan
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume:    arn:aws:iam::803103365620:role/Terraform-Dev-Role
+          aws-region:        us-east-1
+          role-session-name: everley-tf-plan
+
+      - name: Setup Terraform ${{ env.TF_VERSION }}
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version:  ${{ env.TF_VERSION }}
+          terraform_wrapper:  false
+
+      - name: Terraform Init
+        run: terraform init
+        working-directory: ${{ env.WORKING_DIR }}
+
+      - name: Terraform Plan
+        id: plan
+        run: |
+          terraform plan \
+            -out=tfplan \
+            -var="db_password=${{ secrets.DB_PASSWORD }}" \
+            -no-color \
+            2>&1 | tee plan-output.txt
+        working-directory: ${{ env.WORKING_DIR }}
+
+      - name: Convert Plan to JSON (for OPA)
+        run: terraform show -json tfplan > tfplan.json
+        working-directory: ${{ env.WORKING_DIR }}
+
+      - name: Upload plan artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan
+          path: |
+            ${{ env.WORKING_DIR }}/tfplan
+            ${{ env.WORKING_DIR }}/tfplan.json
+          retention-days: 5
+
+      # ----- OPA Policy Evaluation -----
+      - name: Install OPA ${{ env.OPA_VERSION }}
+        run: |
+          curl -sL -o /usr/local/bin/opa \
+            https://github.com/open-policy-agent/opa/releases/download/v${{ env.OPA_VERSION }}/opa_linux_amd64_static
+          chmod +x /usr/local/bin/opa
+          opa version
+
+      - name: Run OPA - Everley Insurance Policy Evaluation
+        id: opa
+        run: |
+          echo "============================================"
+          echo " Everley Insurance - OPA Policy Evaluation"
+          echo "============================================"
+
+          opa eval \
+            --input terraform/tfplan.json \
+            --data policies/opa/ \
+            --format pretty \
+            "data.everley.insurance.aws.result" | tee opa-result.json
+
+          # Extract violation count
+          VIOLATIONS=$(opa eval \
+            --input terraform/tfplan.json \
+            --data policies/opa/ \
+            --format raw \
+            "data.everley.insurance.aws.violation_count")
+
+          echo "OPA violation count: $VIOLATIONS"
+
+          if [ "$VIOLATIONS" -gt "0" ]; then
+            echo ""
+            echo "::error::OPA policy evaluation found $VIOLATIONS violation(s)."
+            echo "Review opa-result.json for details."
+
+            opa eval \
+              --input terraform/tfplan.json \
+              --data policies/opa/ \
+              --format pretty \
+              "data.everley.insurance.aws.deny"
+
+            exit 1
+          else
+            echo "::notice::OPA policy evaluation: COMPLIANT - no violations found."
+          fi
+
+      - name: Comment Plan + OPA results on PR
+        uses: actions/github-script@v7
+        if: github.event_name == 'pull_request' && always()
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const planOutput = fs.existsSync('terraform/plan-output.txt')
+              ? fs.readFileSync('terraform/plan-output.txt', 'utf8').slice(-3000)
+              : 'Plan output not available';
+
+            const body = `## Everley Insurance - Infrastructure Plan
+
+            **OPA Policy Check:** \`${{ steps.opa.outcome }}\`
+            **Terraform Plan:** \`${{ steps.plan.outcome }}\`
+
+            <details><summary>Show Plan Output (last 3000 chars)</summary>
+
+            \`\`\`hcl
+            ${planOutput}
+            \`\`\`
+            </details>
+
+            > Triggered by: @${{ github.actor }} | Commit: \`${{ github.sha }}\`
+            `;
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body
+            });
+
+  ##############################################################################
+  # JOB 4: Terraform Apply (main branch only — requires manual approval)
+  ##############################################################################
+  tf-apply:
+    name: "Terraform Apply"
+    runs-on: ubuntu-latest
+    needs: tf-plan
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    environment: production   # Requires manual approval in GitHub Environments
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume:    arn:aws:iam::803103365620:role/Terraform-Dev-Role
+          aws-region:        us-east-1
+          role-session-name: everley-tf-apply
+
+      - name: Setup Terraform ${{ env.TF_VERSION }}
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version:  ${{ env.TF_VERSION }}
+          terraform_wrapper:  false
+
+      - name: Terraform Init
+        run: terraform init
+        working-directory: ${{ env.WORKING_DIR }}
+
+      - name: Download plan artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan
+          path: ${{ env.WORKING_DIR }}
+
+      - name: Terraform Apply (from saved plan)
+        run: terraform apply -auto-approve tfplan
+        working-directory: ${{ env.WORKING_DIR }}
+
+      - name: Capture outputs
+        id: outputs
+        run: terraform output -json > tf-outputs.json
+        working-directory: ${{ env.WORKING_DIR }}
+
+      - name: Upload outputs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tf-outputs
+          path: ${{ env.WORKING_DIR }}/tf-outputs.json
+          retention-days: 30
+
+  ##############################################################################
+  # JOB 5: Post-Deploy Connectivity Verification
+  ##############################################################################
+  connectivity-check:
+    name: "Post-Deploy Connectivity Verification"
+    runs-on: ubuntu-latest
+    needs: tf-apply
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume:    arn:aws:iam::803103365620:role/Terraform-Dev-Role
+          aws-region:        us-east-1
+          role-session-name: everley-connectivity-check
+
+      - name: Download outputs
+        uses: actions/download-artifact@v4
+        with:
+          name: tf-outputs
+
+      - name: Run connectivity verification script
+        run: |
+          chmod +x scripts/test_connectivity.sh
+          VPC_ID=$(cat tf-outputs.json | python3 -c "import json,sys; print(json.load(sys.stdin)['vpc_id']['value'])")
+          bash scripts/test_connectivity.sh "$VPC_ID" "us-east-1"
+
+      - name: Verify RDS is NOT publicly accessible
+        run: |
+          RDS_ID=$(cat tf-outputs.json | python3 -c "import json,sys; print(json.load(sys.stdin)['rds_identifier']['value'])")
+          PUBLICLY_ACCESSIBLE=$(aws rds describe-db-instances \
+            --db-instance-identifier "$RDS_ID" \
+            --query 'DBInstances[0].PubliclyAccessible' \
+            --output text)
+
+          if [ "$PUBLICLY_ACCESSIBLE" == "True" ]; then
+            echo "::error::SECURITY VIOLATION: RDS $RDS_ID is publicly accessible!"
+            exit 1
+          else
+            echo "::notice::PASS: RDS $RDS_ID is not publicly accessible."
+          fi
