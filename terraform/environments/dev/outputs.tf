@@ -47,3 +47,23 @@ output "rds_identifier" {
   description = "RDS instance identifier"
   value       = module.rds.rds_identifier
 }
+
+output "web_public_ip" {
+  description = "Web server public IP (Elastic IP) — open http://<ip> to see React placeholder"
+  value       = module.ec2.web_public_ip
+}
+
+output "web_instance_id" {
+  description = "Web server EC2 instance ID"
+  value       = module.ec2.web_instance_id
+}
+
+output "app_private_ip" {
+  description = "App server private IP — reachable from web tier on port 8080"
+  value       = module.ec2.app_private_ip
+}
+
+output "app_instance_id" {
+  description = "App server EC2 instance ID"
+  value       = module.ec2.app_instance_id
+}

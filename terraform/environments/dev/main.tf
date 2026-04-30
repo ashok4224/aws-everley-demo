@@ -90,3 +90,23 @@ module "rds" {
   db_multi_az              = var.db_multi_az
   db_deletion_protection   = var.db_deletion_protection
 }
+
+# ---------------------------------------------------------------------------
+# EC2 Module — Web Server (React.js) + App Server (Spring Boot)
+# ---------------------------------------------------------------------------
+module "ec2" {
+  source = "../../modules/ec2"
+
+  project_name = var.project_name
+  environment  = var.environment
+
+  # Place each instance in the first AZ subnet (single instance per tier — demo)
+  web_subnet_id = module.vpc.web_subnet_ids[0]
+  app_subnet_id = module.vpc.app_subnet_ids[0]
+
+  sg_web_id = module.security_groups.sg_web_id
+  sg_app_id = module.security_groups.sg_app_id
+
+  web_instance_type = "t3.micro"
+  app_instance_type = "t3.small"
+}

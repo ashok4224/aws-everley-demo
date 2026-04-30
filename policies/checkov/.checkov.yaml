@@ -42,9 +42,13 @@ check:
   - CKV_AWS_24    # Ensure no security groups allow ingress 0.0.0.0/0 to port 22
   - CKV_AWS_25    # Ensure no security groups allow ingress 0.0.0.0/0 to port 3389
 
+  # EC2
+  - CKV_AWS_79    # Ensure EC2 instance requires IMDSv2 (http_tokens = required)
+  - CKV_AWS_8     # Ensure root EBS volume is encrypted
+
 skip-check:
-  # CKV2_AWS_5: SGs are module outputs consumed by EC2/ALB resources not yet
-  # provisioned in this phase. DB SG is already attached to RDS. Skipped by design.
+  # CKV2_AWS_5: Bastion SG intentionally unattached — access via SSM Session Manager,
+  # no bastion host provisioned. Web/App SGs are now attached to EC2 instances.
   - CKV2_AWS_5
 
   # CKV_AWS_157: Multi-AZ is intentionally false in dev to reduce cost.
