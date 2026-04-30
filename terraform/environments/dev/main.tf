@@ -15,6 +15,10 @@ terraform {
       source  = "hashicorp/random"
       version = "~> 3.5"
     }
+    tls = {
+      source  = "hashicorp/tls"
+      version = "~> 4.0"
+    }
   }
 
   backend "s3" {
@@ -109,4 +113,21 @@ module "ec2" {
 
   web_instance_type = "t3.micro"
   app_instance_type = "t3.small"
+}
+
+# ---------------------------------------------------------------------------
+# EKS Module — Kubernetes cluster + ALB for containerised workloads
+# ---------------------------------------------------------------------------
+module "eks" {
+  source = "../../modules/eks"
+
+  project_name = var.project_name
+  environment  = var.environment
+  vpc_id       = module.vpc.vpc_id
+
+  web_subnet_ids = module.vpc.web_subnet_ids
+  app_subnet_ids = module.vpc.app_subnet_ids
+
+  k8s_version        = "1.31"
+  node_instance_type = "t3.medium"
 }

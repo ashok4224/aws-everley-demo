@@ -67,3 +67,23 @@ output "app_instance_id" {
   description = "App server EC2 instance ID"
   value       = module.ec2.app_instance_id
 }
+
+output "eks_cluster_name" {
+  description = "EKS cluster name — use with: aws eks update-kubeconfig --name <value>"
+  value       = module.eks.cluster_name
+}
+
+output "eks_cluster_endpoint" {
+  description = "EKS API server endpoint"
+  value       = module.eks.cluster_endpoint
+}
+
+output "eks_alb_dns_name" {
+  description = "EKS ALB public DNS — open http://<value> after deploying app to EKS"
+  value       = module.eks.alb_dns_name
+}
+
+output "eks_oidc_provider_arn" {
+  description = "OIDC provider ARN — use to create IRSA roles for service accounts"
+  value       = module.eks.oidc_provider_arn
+}

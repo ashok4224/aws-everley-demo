@@ -46,6 +46,11 @@ check:
   - CKV_AWS_79    # Ensure EC2 instance requires IMDSv2 (http_tokens = required)
   - CKV_AWS_8     # Ensure root EBS volume is encrypted
 
+  # EKS
+  - CKV_AWS_37    # Ensure EKS control plane logging is enabled
+  - CKV_AWS_58    # Ensure EKS secrets are encrypted with a KMS CMK
+  - CKV_AWS_131   # Ensure ALB drops invalid HTTP header fields
+
 skip-check:
   # CKV2_AWS_5: Bastion SG intentionally unattached — access via SSM Session Manager,
   # no bastion host provisioned. Web/App SGs are now attached to EC2 instances.
@@ -58,6 +63,10 @@ skip-check:
   # CKV_AWS_293: Deletion protection is intentionally false in dev.
   # Enforced for production by CKV_EVERLEY_3 (custom policy) which is environment-aware.
   - CKV_AWS_293
+
+  # CKV_AWS_38: EKS public endpoint is intentionally enabled in dev for kubectl access.
+  # Production clusters should use private endpoint only with VPN/bastion.
+  - CKV_AWS_38
 
   # KMS
   - CKV2_AWS_7    # Ensure KMS key rotation is enabled
