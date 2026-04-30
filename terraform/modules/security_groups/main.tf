@@ -73,22 +73,6 @@ resource "aws_security_group" "app" {
   }
 
   egress {
-    description     = "MySQL to DB tier"
-    from_port       = 3306
-    to_port         = 3306
-    protocol        = "tcp"
-    security_groups = [aws_security_group.db.id]
-  }
-
-  egress {
-    description     = "PostgreSQL to DB tier"
-    from_port       = 5432
-    to_port         = 5432
-    protocol        = "tcp"
-    security_groups = [aws_security_group.db.id]
-  }
-
-  egress {
     description = "HTTPS outbound via NAT"
     from_port   = 443
     to_port     = 443
@@ -122,30 +106,6 @@ resource "aws_security_group" "db" {
   description = "DB tier: Allow DB traffic only from App tier"
   vpc_id      = var.vpc_id
 
-  ingress {
-    description     = "MySQL from App tier"
-    from_port       = 3306
-    to_port         = 3306
-    protocol        = "tcp"
-    security_groups = [aws_security_group.app.id]
-  }
-
-  ingress {
-    description     = "PostgreSQL from App tier"
-    from_port       = 5432
-    to_port         = 5432
-    protocol        = "tcp"
-    security_groups = [aws_security_group.app.id]
-  }
-
-  egress {
-    description     = "Response traffic to App tier"
-    from_port       = 0
-    to_port         = 65535
-    protocol        = "tcp"
-    security_groups = [aws_security_group.app.id]
-  }
-
   tags = {
     Name = "${var.project_name}-${var.environment}-sg-db"
     Tier = "db"
@@ -154,6 +114,61 @@ resource "aws_security_group" "db" {
   lifecycle {
     create_before_destroy = true
   }
+}
+
+# ---------------------------------------------------------------------------
+# Security Group Rules — App <-> DB cross-references
+# Defined as separate resources to avoid circular dependency between
+# aws_security_group.app and aws_security_group.db
+# ---------------------------------------------------------------------------
+resource "aws_security_group_rule" "app_to_db_mysql" {
+  type                     = "egress"
+  description              = "MySQL to DB tier"
+  from_port                = 3306
+  to_port                  = 3306
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.app.id
+  source_security_group_id = aws_security_group.db.id
+}
+
+resource "aws_security_group_rule" "app_to_db_postgres" {
+  type                     = "egress"
+  description              = "PostgreSQL to DB tier"
+  from_port                = 5432
+  to_port                  = 5432
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.app.id
+  source_security_group_id = aws_security_group.db.id
+}
+
+resource "aws_security_group_rule" "db_from_app_mysql" {
+  type                     = "ingress"
+  description              = "MySQL from App tier"
+  from_port                = 3306
+  to_port                  = 3306
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.db.id
+  source_security_group_id = aws_security_group.app.id
+}
+
+resource "aws_security_group_rule" "db_from_app_postgres" {
+  type                     = "ingress"
+  description              = "PostgreSQL from App tier"
+  from_port                = 5432
+  to_port                  = 5432
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.db.id
+  source_security_group_id = aws_security_group.app.id
+}
+
+resource "aws_security_group_rule" "db_egress_to_app" {
+  type                     = "egress"
+  description              = "Response traffic to App tier"
+  from_port                = 0
+  to_port                  = 65535
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.db.id
+  source_security_group_id = aws_security_group.app.id
 }
 
 # ---------------------------------------------------------------------------
