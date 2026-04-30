@@ -311,10 +311,8 @@ resource "aws_network_acl" "web" {
     protocol   = "icmp"
     action     = "allow"
     cidr_block = "0.0.0.0/0"
-    from_port  = -1
-    to_port    = -1
-    icmp_type  = -1
-    icmp_code  = -1
+    from_port  = 0
+    to_port    = 0
   }
 
   # Outbound: allow all protocols (TCP, UDP, ICMP) to internet
