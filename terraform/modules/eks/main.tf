@@ -41,11 +41,84 @@ resource "aws_kms_alias" "eks_secrets" {
 
 ##############################################################################
 # KMS CMK — EKS node EBS encryption
+# Key policy must explicitly grant the Auto Scaling service-linked role access.
+# Without this, EC2 Auto Scaling cannot encrypt EBS volumes when launching nodes
+# and the instances fail with Client.InvalidKMSKey.InvalidState.
 ##############################################################################
 resource "aws_kms_key" "eks_ebs" {
   description             = "${var.project_name}-${var.environment} EKS node EBS encryption"
   deletion_window_in_days = 7
   enable_key_rotation     = true
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      # Allow root account full control (required — without this the key is unmanageable)
+      {
+        Sid    = "EnableRootAccountAccess"
+        Effect = "Allow"
+        Principal = {
+          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
+        }
+        Action   = "kms:*"
+        Resource = "*"
+      },
+      # Allow EKS node role to use the key for EBS
+      {
+        Sid    = "AllowEKSNodeRole"
+        Effect = "Allow"
+        Principal = {
+          AWS = aws_iam_role.eks_nodes.arn
+        }
+        Action = [
+          "kms:Encrypt",
+          "kms:Decrypt",
+          "kms:ReEncrypt*",
+          "kms:GenerateDataKey*",
+          "kms:DescribeKey",
+          "kms:CreateGrant"
+        ]
+        Resource = "*"
+      },
+      # Allow EC2 Auto Scaling service-linked role to use the key when launching nodes
+      # This is the critical grant that fixes InvalidKMSKey.InvalidState
+      {
+        Sid    = "AllowAutoScalingServiceRole"
+        Effect = "Allow"
+        Principal = {
+          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling"
+        }
+        Action = [
+          "kms:Encrypt",
+          "kms:Decrypt",
+          "kms:ReEncrypt*",
+          "kms:GenerateDataKey*",
+          "kms:DescribeKey",
+          "kms:CreateGrant"
+        ]
+        Resource = "*"
+      },
+      # Allow grants so EC2 can create grants on behalf of Auto Scaling
+      {
+        Sid    = "AllowGrantsForEC2"
+        Effect = "Allow"
+        Principal = {
+          Service = "ec2.amazonaws.com"
+        }
+        Action = [
+          "kms:CreateGrant",
+          "kms:ListGrants",
+          "kms:RevokeGrant"
+        ]
+        Resource = "*"
+        Condition = {
+          Bool = {
+            "kms:GrantIsForAWSResource" = "true"
+          }
+        }
+      }
+    ]
+  })
 
   tags = {
     Name = "${var.project_name}-${var.environment}-eks-ebs-key"
@@ -287,6 +360,7 @@ resource "aws_eks_node_group" "main" {
     aws_iam_role_policy_attachment.eks_cni,
     aws_iam_role_policy_attachment.eks_ecr_readonly,
     aws_iam_role_policy_attachment.eks_ssm,
+    aws_kms_key.eks_ebs, # Ensure key policy is applied before nodes try to encrypt EBS
   ]
 }
 
